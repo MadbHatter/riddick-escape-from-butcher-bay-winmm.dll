@@ -125,9 +125,15 @@ void Restretch(const float* src, float* dst, const float* m, int n) {
     }
     if (lo > 0.5f || hi < box->width - 0.5f) return;  // not a full-width element: keep it 4:3
     // Textured full-screen images (videos, loading screens, the mech visor with its gauges baked in)
-    // are 4:3 artwork and stay 4:3. Untextured fills (fades, flashes, letterbox bars) must cover the screen.
+    // are 4:3 artwork and stay 4:3. Untextured fills (fades, flashes, letterbox bars) and grabs of the
+    // rendered frame (shown behind the loading icon between levels) must cover the screen; a grab's
+    // texture is at least as large as the screen, which the artwork never is.
     void* util = reinterpret_cast<void*>(box->util);
-    if (At<int>(util, kTexSize) > 1 || At<int>(util, kTexSize + 4) > 1) return;
+    const int texW = At<int>(util, kTexSize), texH = At<int>(util, kTexSize + 4);
+    const int viewW = At<int>(util, kViewRect + 8) - At<int>(util, kViewRect);
+    const int viewH = At<int>(util, kViewRect + 12) - At<int>(util, kViewRect + 4);
+    const bool screenGrab = texW >= viewW && texH >= viewH;
+    if ((texW > 1 || texH > 1) && !screenGrab) return;
     for (int i = 0; i < n; ++i) dst[i * 3] = box->center + (dst[i * 3] - box->center) / box->f;
 }
 

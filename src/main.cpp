@@ -2,6 +2,7 @@
 
 #include <MinHook.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 
@@ -38,8 +39,15 @@ static void LoadConfig() {
     g_cfg.depthCopyFix = get(L"Graphics", L"DepthCopyFix", 1) != 0;
     g_cfg.fixTextureLimit = get(L"Graphics", L"FixTextureLimit", 1) != 0;
     g_cfg.fixTextureUnits = get(L"Graphics", L"FixTextureUnits", 1) != 0;
+    g_cfg.fixParticleColors = get(L"Graphics", L"FixParticleColors", 1) != 0;
+    const int aa = get(L"Graphics", L"Antialiasing", 0);
+    g_cfg.antialiasing = aa >= 8 ? 8 : aa >= 4 ? 4 : aa >= 2 ? 2 : 0;
     g_cfg.borderless = get(L"Display", L"Borderless", 1) != 0;
     g_cfg.hudFix = get(L"Display", L"CenterHud", 1) != 0;
+    g_cfg.fpsLimit = std::max(0, get(L"Display", L"FpsLimit", 0));
+    g_cfg.fov = std::clamp(get(L"Display", L"Fov", 0), 0, 150);
+    g_cfg.runInBackground = get(L"Display", L"RunInBackground", 0) != 0;
+    g_cfg.muteWhenUnfocused = get(L"Audio", L"MuteWhenUnfocused", 1) != 0;
     g_cfg.mouseFix = get(L"Mouse", L"Fix", 1) != 0;
     g_cfg.mouseBufferSize = get(L"Mouse", L"BufferSize", 4096);
     if (g_cfg.mouseBufferSize < 128) g_cfg.mouseBufferSize = 128;
@@ -53,6 +61,9 @@ static HMODULE(WINAPI* o_LoadLibraryA)(LPCSTR) = nullptr;
 static HMODULE g_rndrgl = nullptr;
 static HMODULE g_dinput = nullptr;
 static HMODULE g_gameWorld = nullptr;
+static HMODULE g_dsound = nullptr;
+static HMODULE g_mccdyn = nullptr;
+static HMODULE g_gameClasses = nullptr;
 
 static void OnModule(HMODULE mod) {
     if (!mod) return;
@@ -65,10 +76,24 @@ static void OnModule(HMODULE mod) {
         Log("RndrGL.dll loaded at %p", (void*)mod);
         Gl_OnRendererLoaded(mod);
         Display_OnRendererLoaded(mod);
+        Msaa_OnRendererLoaded(mod);
+        Fps_OnRendererLoaded(mod);
     } else if (!g_dinput && _wcsicmp(name, L"dinput.dll") == 0) {
         g_dinput = mod;
         Log("dinput.dll loaded at %p", (void*)mod);
         Input_OnDInputLoaded(mod);
+    } else if (!g_dsound && _wcsicmp(name, L"dsound.dll") == 0) {
+        g_dsound = mod;
+        Audio_OnDSoundLoaded(mod);
+#if defined(_WIN64)
+    } else if (!g_mccdyn && _wcsicmp(name, L"MCCDyn.dll") == 0) {
+        g_mccdyn = mod;
+        Color_OnMCCDynLoaded(mod);
+        FindFile_OnMCCDynLoaded(mod);
+#endif
+    } else if (!g_gameClasses && _wcsnicmp(name, L"GameClasses_", 12) == 0) {
+        g_gameClasses = mod;
+        Fov_OnGameClassesLoaded(mod);
     } else if (!g_gameWorld && _wcsnicmp(name, L"GameWorld_", 10) == 0) {
         g_gameWorld = mod;
         Log("%ls loaded at %p", name, (void*)mod);
@@ -142,10 +167,11 @@ static void Init() {
 #else
     Log("RiddickFix x86 starting");
 #endif
-    Log("config: ExtensionFilter=%d Enable20PlusPlus=%d DepthCopyFix=%d FixTextureLimit=%d FixTextureUnits=%d Borderless=%d CenterHud=%d "
-        "MouseFix=%d BufferSize=%d",
-        g_cfg.extensionFilter, g_cfg.enable20PlusPlus, g_cfg.depthCopyFix, g_cfg.fixTextureLimit, g_cfg.fixTextureUnits,
-        g_cfg.borderless, g_cfg.hudFix, g_cfg.mouseFix, g_cfg.mouseBufferSize);
+    Log("config: ExtensionFilter=%d Enable20PlusPlus=%d DepthCopyFix=%d FixTextureLimit=%d FixTextureUnits=%d FixParticleColors=%d "
+        "Antialiasing=%d Borderless=%d CenterHud=%d FpsLimit=%d Fov=%d RunInBackground=%d MuteWhenUnfocused=%d MouseFix=%d BufferSize=%d",
+        g_cfg.extensionFilter, g_cfg.enable20PlusPlus, g_cfg.depthCopyFix, g_cfg.fixTextureLimit, g_cfg.fixTextureUnits, g_cfg.fixParticleColors,
+        g_cfg.antialiasing, g_cfg.borderless, g_cfg.hudFix, g_cfg.fpsLimit, g_cfg.fov, g_cfg.runInBackground, g_cfg.muteWhenUnfocused,
+        g_cfg.mouseFix, g_cfg.mouseBufferSize);
 
     if (!InitProxy()) Log("ERROR: could not load the system winmm.dll");
 
@@ -170,8 +196,15 @@ static void Init() {
     // Plugin-loader case: the engine may already have loaded these.
     OnModule(GetModuleHandleW(L"RndrGL.dll"));
     OnModule(GetModuleHandleW(L"dinput.dll"));
-    for (const wchar_t* gw : {L"GameWorld_Win64_AMD64.dll", L"GameWorld_Win32_x86.dll", L"GameWorld_Win32_x86_SSE.dll", L"GameWorld_Win32_x86_SSE2.dll"})
-        OnModule(GetModuleHandleW(gw));
+    OnModule(GetModuleHandleW(L"dsound.dll"));
+    OnModule(GetModuleHandleW(L"MCCDyn.dll"));
+    for (const wchar_t* arch : {L"Win64_AMD64", L"Win32_x86", L"Win32_x86_SSE", L"Win32_x86_SSE2"}) {
+        wchar_t dll[64];
+        swprintf(dll, 64, L"GameWorld_%ls.dll", arch);
+        OnModule(GetModuleHandleW(dll));
+        swprintf(dll, 64, L"GameClasses_%ls.dll", arch);
+        OnModule(GetModuleHandleW(dll));
+    }
 }
 
 }  // namespace rf

@@ -18,10 +18,12 @@ BOOL(WINAPI* o_EnumDisplaySettingsA)(LPCSTR, DWORD, DEVMODEA*);
 LONG(WINAPI* o_ChangeDisplaySettingsA)(DEVMODEA*, DWORD);
 HWND(WINAPI* o_CreateWindowExA)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
 BOOL(WINAPI* o_SetWindowPos)(HWND, HWND, int, int, int, int, UINT);
+HWND(WINAPI* o_GetForegroundWindow)();
 
 std::vector<DEVMODEA> g_modes;
 bool g_modesBuilt = false;
 HWND g_fullscreenWnd = nullptr;
+std::vector<std::pair<HWND, WNDPROC>> g_wndProcs;  // game windows we subclassed
 
 RECT PrimaryMonitorRect() {
     MONITORINFO mi = {sizeof(mi)};
@@ -94,6 +96,47 @@ LONG WINAPI hk_ChangeDisplaySettingsA(DEVMODEA* dm, DWORD flags) {
     return r;
 }
 
+bool IsGameWindow(HWND wnd) {
+    for (const auto& p : g_wndProcs)
+        if (p.first == wnd) return true;
+    return false;
+}
+
+// The renderer's window procedure minimizes a fullscreen window on WM_KILLFOCUS and, with the
+// mouse not going through DirectInput, re-centres the cursor on every WM_MOUSEMOVE.
+LRESULT CALLBACK SubclassProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC orig = nullptr;
+    for (const auto& p : g_wndProcs)
+        if (p.first == wnd) orig = p.second;
+    if (!orig) return DefWindowProcA(wnd, msg, wp, lp);
+
+    // Borderless is a window: alt-tab should leave it in place instead of minimizing it. In background
+    // mode the game must not react to losing focus at all. WM_SETFOCUS only undoes what WM_KILLFOCUS
+    // did, so it can still go through.
+    if (msg == WM_KILLFOCUS && (g_cfg.runInBackground || (g_cfg.borderless && wnd == g_fullscreenWnd)))
+        return DefWindowProcA(wnd, msg, wp, lp);
+    // Never let a game running behind other windows move or hide the user's cursor.
+    if (g_cfg.runInBackground && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && o_GetForegroundWindow() != wnd)
+        return DefWindowProcA(wnd, msg, wp, lp);
+    if (msg == WM_NCDESTROY) {
+        for (auto it = g_wndProcs.begin(); it != g_wndProcs.end(); ++it)
+            if (it->first == wnd) {
+                g_wndProcs.erase(it);
+                break;
+            }
+        SetWindowLongPtrA(wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
+    }
+    return CallWindowProcA(orig, wnd, msg, wp, lp);
+}
+
+// After each frame the renderer sleeps 100 ms when another process owns the foreground window,
+// which throttles the game to ~10 fps in the background. In background mode it always looks focused.
+HWND WINAPI hk_GetForegroundWindow() {
+    HWND fg = o_GetForegroundWindow();
+    if (g_cfg.runInBackground && !g_wndProcs.empty() && !IsGameWindow(fg)) return g_wndProcs.back().first;
+    return fg;
+}
+
 HWND WINAPI hk_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int w, int h, HWND parent, HMENU menu,
                                HINSTANCE inst, LPVOID param) {
     // Windowed modes ("VID_MODE=desktop") have a caption; leave those alone.
@@ -108,6 +151,10 @@ HWND WINAPI hk_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, 
     if (fullscreen) {
         g_fullscreenWnd = wnd;
         Log("Display: borderless window %p at %d,%d %dx%d", (void*)wnd, x, y, w, h);
+    }
+    if (wnd && !parent) {
+        auto orig = reinterpret_cast<WNDPROC>(SetWindowLongPtrA(wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SubclassProc)));
+        if (orig) g_wndProcs.emplace_back(wnd, orig);
     }
     return wnd;
 }
@@ -133,6 +180,7 @@ void Display_OnRendererLoaded(HMODULE mod) {
         {"ChangeDisplaySettingsA", (void*)hk_ChangeDisplaySettingsA, (void**)&o_ChangeDisplaySettingsA},
         {"CreateWindowExA", (void*)hk_CreateWindowExA, (void**)&o_CreateWindowExA},
         {"SetWindowPos", (void*)hk_SetWindowPos, (void**)&o_SetWindowPos},
+        {"GetForegroundWindow", (void*)hk_GetForegroundWindow, (void**)&o_GetForegroundWindow},
     };
     for (const Hook& h : hooks)
         if (!PatchImport(mod, "USER32.dll", h.name, h.fn, h.orig)) Log("Display: import %s not found", h.name);

@@ -28,6 +28,12 @@ add_library(riddickfix SHARED
     src/display.cpp
     src/input.cpp
     src/hud.cpp
+    src/audio.cpp
+    src/color.cpp
+    src/msaa.cpp
+    src/fps.cpp
+    src/fov.cpp
+    src/findfile.cpp
     src/proxy/winmm_${RF_ARCH}.S
     src/proxy/winmm_${RF_ARCH}.def)
 target_include_directories(riddickfix PRIVATE src)

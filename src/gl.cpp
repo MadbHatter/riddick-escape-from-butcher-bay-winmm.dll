@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ void(WINAPI* o_glColor4f)(GLfloat, GLfloat, GLfloat, GLfloat);
 void(WINAPI* o_glCopyPixels)(GLint, GLint, GLsizei, GLsizei, GLenum);
 void(WINAPI* o_glCopyTexSubImage2D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
 void(WINAPI* o_glCopyTexImage2D)(GLenum, GLint, GLenum, GLint, GLint, GLsizei, GLsizei, GLint);
+void(WINAPI* o_glBindTexture)(GLenum, GLuint);
 PROC(WINAPI* o_wglGetProcAddress)(LPCSTR);
 BOOL(WINAPI* o_wglDeleteContext)(HGLRC);
 
@@ -85,6 +87,9 @@ struct State {
     GLenum depthInternal = 0, depthFormat = 0, depthType = 0;
     bool depthPending = false;
     bool depthChecked = false;
+    GLuint noShadowTex = 0;
+    std::unordered_map<GLuint, GLuint> queries;  // renderer's NV query name -> ARB query object
+    GLuint nextQueryName = 0x10000;              // names handed out by glGenOcclusionQueriesNV
     int programs = 0, programsPatched = 0;
 };
 State g;
@@ -212,13 +217,47 @@ void WINAPI hk_glColor4f(GLfloat r, GLfloat gg, GLfloat b, GLfloat a) {
 }
 
 // ---- NV_occlusion_query on top of ARB_occlusion_query
-void WINAPI hk_glGenOcclusionQueriesNV(GLsizei n, GLuint* ids) { p_glGenQueries(n, ids); }
-void WINAPI hk_glDeleteOcclusionQueriesNV(GLsizei n, const GLuint* ids) { p_glDeleteQueries(n, ids); }
-GLboolean WINAPI hk_glIsOcclusionQueryNV(GLuint id) { return p_glIsQuery(id); }
-void WINAPI hk_glBeginOcclusionQueryNV(GLuint id) { p_glBeginQuery(kSamplesPassed, id); }
+// The renderer numbers its queries itself (bank * 128 + index), so the first query of a frame is
+// name 0, which is never a valid query object (the NVIDIA drivers of the time accepted it). Lights
+// culled through that query read as invisible every other frame and strobed. Map each name the
+// renderer uses to a query object generated on first use.
+GLuint QueryFor(GLuint id, bool create) {
+    auto it = g.queries.find(id);
+    if (it != g.queries.end()) return it->second;
+    if (!create) return 0;
+    GLuint q = 0;
+    p_glGenQueries(1, &q);
+    g.queries.emplace(id, q);
+    return q;
+}
+void WINAPI hk_glGenOcclusionQueriesNV(GLsizei n, GLuint* ids) {
+    for (GLsizei i = 0; i < n; ++i) ids[i] = g.nextQueryName++;  // objects are created on first Begin
+}
+void WINAPI hk_glDeleteOcclusionQueriesNV(GLsizei n, const GLuint* ids) {
+    for (GLsizei i = 0; i < n; ++i) {
+        auto it = g.queries.find(ids[i]);
+        if (it == g.queries.end()) continue;
+        p_glDeleteQueries(1, &it->second);
+        g.queries.erase(it);
+    }
+}
+GLboolean WINAPI hk_glIsOcclusionQueryNV(GLuint id) {
+    const GLuint q = QueryFor(id, false);
+    return q && p_glIsQuery(q);
+}
+void WINAPI hk_glBeginOcclusionQueryNV(GLuint id) { p_glBeginQuery(kSamplesPassed, QueryFor(id, true)); }
 void WINAPI hk_glEndOcclusionQueryNV() { p_glEndQuery(kSamplesPassed); }
-void WINAPI hk_glGetOcclusionQueryivNV(GLuint id, GLenum pname, GLint* v) { p_glGetQueryObjectiv(id, pname, v); }
-void WINAPI hk_glGetOcclusionQueryuivNV(GLuint id, GLenum pname, GLuint* v) { p_glGetQueryObjectuiv(id, pname, v); }
+// A name without an object (never begun) reads as an available result of 0 pixels: the renderer
+// spins on PIXEL_COUNT_AVAILABLE until it turns true.
+constexpr GLenum kPixelCountAvailableNV = 0x8867;
+void WINAPI hk_glGetOcclusionQueryivNV(GLuint id, GLenum pname, GLint* v) {
+    if (const GLuint q = QueryFor(id, false)) p_glGetQueryObjectiv(q, pname, v);
+    else *v = pname == kPixelCountAvailableNV;
+}
+void WINAPI hk_glGetOcclusionQueryuivNV(GLuint id, GLenum pname, GLuint* v) {
+    if (const GLuint q = QueryFor(id, false)) p_glGetQueryObjectuiv(q, pname, v);
+    else *v = pname == kPixelCountAvailableNV;
+}
 
 // ---- fragment programs
 std::string ProgramName(const std::string& src) {
@@ -323,6 +362,32 @@ void WINAPI hk_glCopyTexImage2D(GLenum target, GLint level, GLenum ifmt, GLint x
         g.depthPending = false;
         CopyDepth(0, 0, x, y, w, h, w, h);
     }
+}
+
+// ---- lights without a shadow mask
+// The 2.0++ soft-shadow light program always samples the shadow mask on unit 5, but for lights that
+// have none (eyeshine, for one) the renderer leaves the unit empty. An empty unit reads as alpha 1
+// ("fully shadowed") per the ARB spec and on current drivers, so those lights went black; the
+// NVIDIA drivers the game shipped for returned 0 there. Bind a transparent 1x1 mask instead.
+constexpr GLint kShadowMaskUnit = 5;
+
+void WINAPI hk_glBindTexture(GLenum target, GLuint tex) {
+    if (tex == 0 && target == GL_TEXTURE_2D && g.depthEmu) {
+        GLint unit = kTexture0;
+        o_glGetIntegerv(kActiveTexture, &unit);
+        if (unit == kTexture0 + kShadowMaskUnit) {
+            if (!g.noShadowTex) {
+                const GLubyte clear[4] = {0, 0, 0, 0};
+                glGenTextures(1, &g.noShadowTex);
+                o_glBindTexture(GL_TEXTURE_2D, g.noShadowTex);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, clear);
+            }
+            tex = g.noShadowTex;
+        }
+    }
+    o_glBindTexture(target, tex);
 }
 
 // ---- entry point lookup
@@ -430,6 +495,7 @@ void Gl_OnRendererLoaded(HMODULE mod) {
         {"glCopyPixels", (void*)hk_glCopyPixels, (void**)&o_glCopyPixels},
         {"glCopyTexSubImage2D", (void*)hk_glCopyTexSubImage2D, (void**)&o_glCopyTexSubImage2D},
         {"glCopyTexImage2D", (void*)hk_glCopyTexImage2D, (void**)&o_glCopyTexImage2D},
+        {"glBindTexture", (void*)hk_glBindTexture, (void**)&o_glBindTexture},
         {"wglGetProcAddress", (void*)hk_wglGetProcAddress, (void**)&o_wglGetProcAddress},
         {"wglDeleteContext", (void*)hk_wglDeleteContext, (void**)&o_wglDeleteContext},
     };
