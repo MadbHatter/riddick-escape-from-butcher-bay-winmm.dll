@@ -2,7 +2,7 @@
 
 namespace rf {
 
-static void WritePointer(void** slot, void* value) {
+void WritePointer(void** slot, void* value) {
     DWORD old = 0;
     VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old);
     *slot = value;

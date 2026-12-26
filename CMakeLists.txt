@@ -34,6 +34,7 @@ add_library(riddickfix SHARED
     src/fps.cpp
     src/fov.cpp
     src/findfile.cpp
+    src/viewmodel.cpp
     src/proxy/winmm_${RF_ARCH}.S
     src/proxy/winmm_${RF_ARCH}.def)
 target_include_directories(riddickfix PRIVATE src)

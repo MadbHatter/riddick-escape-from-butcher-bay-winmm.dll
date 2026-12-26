@@ -22,6 +22,7 @@ struct Config {
     bool borderless = true;        // fullscreen becomes a borderless window at desktop resolution
     int fpsLimit = 0;              // frame rate cap, 0 = off
     int fov = 0;                   // player camera FOV in degrees (game: 90 across 4:3), 0 = unchanged
+    bool fovKeepHands = true;      // with Fov set: draw Riddick's own body as with the default FOV
     bool hudFix = true;            // keep the 640x480 HUD/menus at 4:3 instead of stretching them
     bool runInBackground = false;  // keep running at full speed when another window has focus
     // [Audio]
@@ -41,6 +42,7 @@ void Log(const char* fmt, ...);
 
 // IAT helpers (src/iat.cpp)
 bool PatchImport(HMODULE module, const char* dll, const char* func, void* hook, void** original);
+void WritePointer(void** slot, void* value);  // writes a pointer into read-only memory (IAT, vtable)
 
 // Subsystems
 void Gl_OnRendererLoaded(HMODULE rndrgl);
@@ -48,6 +50,7 @@ void Display_OnRendererLoaded(HMODULE rndrgl);
 void Msaa_OnRendererLoaded(HMODULE rndrgl);
 void Fps_OnRendererLoaded(HMODULE rndrgl);
 void Fov_OnGameClassesLoaded(HMODULE gameClasses);
+void Viewmodel_OnPlayerCamera(uint8_t* cameraSite);
 void Input_OnDInputLoaded(HMODULE dinput);
 void Hud_OnEngineModule(HMODULE mod, bool isGameWorld);
 void Audio_OnDSoundLoaded(HMODULE dsound);

@@ -46,6 +46,7 @@ static void LoadConfig() {
     g_cfg.hudFix = get(L"Display", L"CenterHud", 1) != 0;
     g_cfg.fpsLimit = std::max(0, get(L"Display", L"FpsLimit", 0));
     g_cfg.fov = std::clamp(get(L"Display", L"Fov", 0), 0, 150);
+    g_cfg.fovKeepHands = get(L"Display", L"FovKeepHands", 1) != 0;
     g_cfg.runInBackground = get(L"Display", L"RunInBackground", 0) != 0;
     g_cfg.muteWhenUnfocused = get(L"Audio", L"MuteWhenUnfocused", 1) != 0;
     g_cfg.mouseFix = get(L"Mouse", L"Fix", 1) != 0;
@@ -168,9 +169,9 @@ static void Init() {
     Log("RiddickFix x86 starting");
 #endif
     Log("config: ExtensionFilter=%d Enable20PlusPlus=%d DepthCopyFix=%d FixTextureLimit=%d FixTextureUnits=%d FixParticleColors=%d "
-        "Antialiasing=%d Borderless=%d CenterHud=%d FpsLimit=%d Fov=%d RunInBackground=%d MuteWhenUnfocused=%d MouseFix=%d BufferSize=%d",
+        "Antialiasing=%d Borderless=%d CenterHud=%d FpsLimit=%d Fov=%d FovKeepHands=%d RunInBackground=%d MuteWhenUnfocused=%d MouseFix=%d BufferSize=%d",
         g_cfg.extensionFilter, g_cfg.enable20PlusPlus, g_cfg.depthCopyFix, g_cfg.fixTextureLimit, g_cfg.fixTextureUnits, g_cfg.fixParticleColors,
-        g_cfg.antialiasing, g_cfg.borderless, g_cfg.hudFix, g_cfg.fpsLimit, g_cfg.fov, g_cfg.runInBackground, g_cfg.muteWhenUnfocused,
+        g_cfg.antialiasing, g_cfg.borderless, g_cfg.hudFix, g_cfg.fpsLimit, g_cfg.fov, g_cfg.fovKeepHands, g_cfg.runInBackground, g_cfg.muteWhenUnfocused,
         g_cfg.mouseFix, g_cfg.mouseBufferSize);
 
     if (!InitProxy()) Log("ERROR: could not load the system winmm.dll");

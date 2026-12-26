@@ -17,7 +17,7 @@ A drop-in `winmm.dll` for *The Chronicles of Riddick: Escape from Butcher Bay* (
 | 64-bit only: crash when autosaving after playing a while | Save-folder file handles stay small enough for the game's 32-bit variables |
 | Anti-aliasing needs `GL_ADVPIXELFORMAT=1` (crashes on current drivers) and `vmultisampletaps` every launch | `Antialiasing=2/4/8` in the ini |
 | No frame rate cap besides VSync | `FpsLimit=` in the ini (optional) |
-| No FOV setting | `Fov=` in the ini changes the gameplay camera; cutscenes keep their framing (optional) |
+| No FOV setting | `Fov=` in the ini changes the gameplay camera; Riddick's hands, weapon and body keep their default look and cutscenes keep their framing (optional) |
 | Alt-tab minimizes the game, pauses it and mutes it | Borderless mode no longer minimizes; `RunInBackground=1` keeps it running and `MuteWhenUnfocused=0` keeps the sound (optional) |
 
 The 3D view is already Hor+ (widescreen shows more), so the default FOV isn't changed.
@@ -28,6 +28,8 @@ The 3D view is already Hor+ (widescreen shows more), so the default FOV isn't ch
 2. Extract it into the game folder, so the files land in `System\Win64_AMD64\` and the `System\Win32_x86*\` folders.
 3. Remove TCoRFix (`TCoRFix.asi`/`.ini`) and any ASI loader `winmm.dll` you added for it.
 4. Start the game as usual.
+
+**EAX (optional):** put [DSOAL](https://github.com/kcat/dsoal/releases)'s `dsound.dll` and `dsoal-aldrv.dll` next to `SbzEngine.exe` (use its `Win64` files for `System\Win64_AMD64\`, `Win32` for the others), then turn on EAX in Options → Sound.
 
 On Linux/Steam Deck (Proton), add `WINEDLLOVERRIDES="winmm=n,b" %command%` to the game's launch options so the bundled `winmm.dll` is used.
 

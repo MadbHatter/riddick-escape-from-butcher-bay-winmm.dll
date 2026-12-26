@@ -150,9 +150,13 @@ void Fov_OnGameClassesLoaded(HMODULE mod) {
         ++patched;
         p += 3;
     }
-    if (patched) Log("FOV: player camera at %d degrees (%d reads redirected at +0x%X)", g_cfg.fov, patched,
-                     static_cast<unsigned>(site - reinterpret_cast<uint8_t*>(mod)));
-    else Log("FOV: 90 degree constant not found near the player camera");
+    if (!patched) {
+        Log("FOV: 90 degree constant not found near the player camera");
+        return;
+    }
+    Log("FOV: player camera at %d degrees (%d reads redirected at +0x%X)", g_cfg.fov, patched,
+        static_cast<unsigned>(site - reinterpret_cast<uint8_t*>(mod)));
+    Viewmodel_OnPlayerCamera(site);
 }
 
 }  // namespace rf

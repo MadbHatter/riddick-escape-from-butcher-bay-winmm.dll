@@ -1,7 +1,7 @@
 // Sound keeps playing when the game is not focused (optional).
 //
 // The engine creates its DirectSound buffers without DSBCAPS_GLOBALFOCUS, so DirectSound silences
-// them whenever another application has focus. EAX (eax.dll) goes through the same dsound.dll entry.
+// them whenever another application has focus. With DSOAL (EAX) its dsound.dll gets the same hook.
 #include "common.h"
 
 #include <MinHook.h>
