@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install llvm-mingw
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          curl -sSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/${LLVM_MINGW}.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${LLVM_MINGW}/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          for arch in x86_64 i686; do
+            cmake -S . -B build-$arch -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows \
+              -DCMAKE_C_COMPILER=$arch-w64-mingw32-clang -DCMAKE_CXX_COMPILER=$arch-w64-mingw32-clang++ \
+              -DCMAKE_ASM_COMPILER=$arch-w64-mingw32-clang
+            cmake --build build-$arch --target riddickfix
+          done
+
+      - name: Package
+        run: |
+          pkg=RiddickFix
+          mkdir -p $pkg/System/Win64_AMD64
+          cp build-x86_64/winmm.dll dist/RiddickFix.ini $pkg/System/Win64_AMD64/
+          for d in Win32_x86 Win32_x86_SSE Win32_x86_SSE2; do
+            mkdir -p $pkg/System/$d
+            cp build-i686/winmm.dll dist/RiddickFix.ini $pkg/System/$d/
+          done
+          cp README.md $pkg/
+          cp LICENSE $pkg/LICENSE.txt
+          cp third_party/minhook/LICENSE.txt $pkg/MinHook-LICENSE.txt
+          (cd $pkg && zip -r ../RiddickFix.zip .)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RiddickFix
+          path: RiddickFix.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" RiddickFix.zip --title "$GITHUB_REF_NAME" --generate-notes
